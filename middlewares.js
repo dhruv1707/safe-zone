@@ -18,7 +18,7 @@ export const authRequired = async(req, res, next) => {
 
 export const protectMod = async(req, res, next) => {
     const {role} = req.user
-    if (role !== 'mod') {
+    if (role !== 'admin') {
         return res.status(403).json({ message: 'Access denied, moderators only' });
     }
     next()

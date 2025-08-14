@@ -4,6 +4,7 @@ import dotenv from "dotenv"
 import authRouter from "./routes/auth.js"
 import layersRouter from "./routes/layers.js"
 import reportsRouter from "./routes/reports.js"
+import findRoutesRouter from "./routes/findRoute.js"
 import cors from "cors"
 
 dotenv.config()
@@ -19,7 +20,8 @@ app.use((req, _res, next) => {
 
 app.use("/auth", authRouter)
 app.use("/layers", layersRouter)
-app.use("/routes", reportsRouter)
+app.use("/reports", reportsRouter)
+app.use("/route", findRoutesRouter)
 
 app.get("/__health", (_req, res) => res.send("OK"));
 
