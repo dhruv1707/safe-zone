@@ -6,7 +6,7 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "dev": "nodemon index.js",
-    "inspect": "npx @modelcontextprotocol/inspector npm run dev"
+    "inspect": "npx @modelcontextprotocol/inspector node mcpServer.js"
   },
   "keywords": [],
   "author": "",

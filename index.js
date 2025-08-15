@@ -18,12 +18,12 @@ app.use((req, _res, next) => {
     next(); 
 });
 
-app.use("/auth", authRouter)
-app.use("/layers", layersRouter)
-app.use("/reports", reportsRouter)
-app.use("/route", findRoutesRouter)
+app.use("/api/auth", authRouter)
+app.use("/api/layers", layersRouter)
+app.use("/api/reports", reportsRouter)
+app.use("/api/route", findRoutesRouter)
 
-app.get("/__health", (_req, res) => res.send("OK"));
+app.get("/api/__health", (_req, res) => res.send("OK"));
 
 const PORT = process.env.PORT
 app.listen(PORT, () => {
