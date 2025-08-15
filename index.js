@@ -4,6 +4,7 @@ import dotenv from "dotenv"
 import authRouter from "./routes/auth.js"
 import layersRouter from "./routes/layers.js"
 import reportsRouter from "./routes/reports.js"
+import findRoutesRouter from "./routes/findRoute.js"
 import cors from "cors"
 
 dotenv.config()
@@ -17,11 +18,12 @@ app.use((req, _res, next) => {
     next(); 
 });
 
-app.use("/auth", authRouter)
-app.use("/layers", layersRouter)
-app.use("/routes", reportsRouter)
+app.use("/api/auth", authRouter)
+app.use("/api/layers", layersRouter)
+app.use("/api/reports", reportsRouter)
+app.use("/api/route", findRoutesRouter)
 
-app.get("/__health", (_req, res) => res.send("OK"));
+app.get("/api/__health", (_req, res) => res.send("OK"));
 
 const PORT = process.env.PORT
 app.listen(PORT, () => {

@@ -66,6 +66,7 @@ router.post("/login", async (req, res) => {
 
 router.post("/verify",async(req, res) => {
     const {token} = req.body
+    console.log("Token: ", token)
 
     if (!token) {
         return res.status(400).json({ message: 'Token is required' });
