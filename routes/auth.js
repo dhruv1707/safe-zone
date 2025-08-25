@@ -50,9 +50,9 @@ router.post("/login", async (req, res) => {
         if (!ok) return res.status(401).json({ message: "Invalid password" });
         
         const token = jwt.sign(
-            {userId: user._id, role: user.role},
+            {userId: user._id, role: user.role, scope: "login"},
             process.env.JWT_SECRET,
-            {expiresIn: '1h'}
+            {expiresIn: '3h'}
         )
         return res.json({
             message: "Logged in",
@@ -97,7 +97,7 @@ router.post("/mcp/token", authRequired, async(req, res) => {
             role,
             scope: "mcp"
         }
-        const mcpToken = await jwt.sign(payload, process.env.JWT_SECRET, {expiresIn: '1h', algorithm:"HS256"})
+        const mcpToken = await jwt.sign(payload, process.env.JWT_SECRET, {expiresIn: '3h', algorithm:"HS256"})
         const paste = `/mcp connect https://safe-zone/mcp ${mcpToken}`
 
         return res.json({ message: "OK", paste })
