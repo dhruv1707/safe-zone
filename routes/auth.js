@@ -98,7 +98,7 @@ router.post("/mcp/token", authRequired, async(req, res) => {
             scope: "mcp"
         }
         const mcpToken = await jwt.sign(payload, process.env.JWT_SECRET, {expiresIn: '3h', algorithm:"HS256"})
-        const paste = `/mcp connect https://safe-zone/mcp ${mcpToken}`
+        const paste = `/mcp connect https://mcp-sever-safezone-teajv.ondigitalocean.app/mcp ${mcpToken}`
 
         return res.json({ message: "OK", paste })
     } catch (error) {
