@@ -11,6 +11,7 @@ import { AsyncLocalStorage } from "async_hooks";
 import cors from "cors"
 import dotenv from "dotenv"
 import util from "node:util";
+import { KeyFromToken, setPendingList, getPendingList, removeFromList, shortId, idFromIndex, pendingByActor, parseShortId } from "./pendingList.js";
 
 dotenv.config()
 
@@ -221,6 +222,47 @@ server.tool = function instrumentedTool(...params) {
     }
     // console.log("PRE tools/call after normalize:", req.body.params.arguments);
     }
+    if (req.body?.method === "tools/call" && req.body.params?.name === "approve_report") {
+        const a = req.body.params.arguments || {};
+        const s = sessions.get(req.headers["mcp-session-id"]); // your session map
+      
+        // Map common variants to { index }
+        if (a.index != null && typeof a.index === "string") {
+          const m = a.index.match(/^#?(\d+)$/);
+          if (m) a.index = Number(m[1]);
+        }
+        if (a.n != null && a.index == null)       a.index = Number(a.n);
+        if (a.number != null && a.index == null)  a.index = Number(a.number);
+        if (typeof a.index === "string") {
+          const n = Number(a.index);
+          if (Number.isFinite(n)) a.index = n;
+        }
+      
+        // Map any single “…id” key to { id }
+        if (!a.id) {
+          const keys = Object.keys(a);
+          const idish = keys.filter(k => k.toLowerCase().replace(/[^a-z0-9]/g, "").endsWith("id"));
+          if (idish.length === 1) a.id = String(a[idish[0]]);
+        }
+      
+        // Expand short ids like "68acf7…9efe" using your last list
+        if (a.id && /…/.test(a.id) && Array.isArray(s?.pending)) {
+          const m = String(a.id).match(/^([0-9a-f]{3,})…([0-9a-f]{3,})$/i);
+          if (m) {
+            const [, pre, suf] = m;
+            const hits = s.pending.filter(r => r.id?.startsWith(pre) && r.id?.endsWith(suf));
+            a.id = hits.length === 1 ? hits[0].id : undefined;
+          }
+        }
+      
+        // Friendly default: if exactly one pending and args are {}, use index 1
+        if (Object.keys(a).length === 0 && Array.isArray(s?.pending) && s.pending.length === 1) {
+          a.index = 1;
+        }
+      
+        req.body.params.arguments = a;
+        console.log("normalized approve_report args ->", req.body.params.arguments);
+    }
     const rawArgsForTool =
     req.body?.method === "tools/call" ? req.body?.params?.arguments : undefined;
     console.log("req.body: ", req.body, typeof req.body?.params?.arguments?.lat)
@@ -396,6 +438,11 @@ const PostReportsSchema = z.object({
     note: z.string().optional().default(""),
     coords: z.object({lon: z.number().min(-180).max(180), lat: z.number().min(-90).max(90)}).optional()
 })
+
+const ApproveArgs = z.object({
+    id: z.string().trim().min(1).describe(`Report id. Accepts short form of the id like "68acf7…9efe" or "68acf7...9efe".`).optional(),
+    index: z.coerce.number().int().min(1).describe('1-based index from the most recent pending list.').optional(),
+}).default({});
 
 server.tool("validate", "Validate token and return phone digits (e.g., 14165551234).",
     z.object({}).optional(),
@@ -627,15 +674,30 @@ server.tool("pending_reports", "Admin-only: fetch the moderation queue (pending 
                 'Authorization': `Bearer ${s.token}`
             }
         })
-        const preview = data.slice(0, 10).map((r, i) => {
-            const id  = r.id || r._id || "?";
-            const sid = String(id).slice(0, 8);
-            return `${i + 1}) ${r.type ?? "report"} (${r.status ?? "pending"}) — id: \`${id}\``;
+        // const preview = data.features.slice(0, 10).map((r, i) => {
+        //     const id  = r.id || r._id || "?";
+        //     const sid = String(id).slice(0, 8);
+        //     return `${i + 1}) ${r.type ?? "report"} (${r.status ?? "pending"}) — id: ${id}`;
+        //   }).join("\n");
+        const ids = (data.features ?? [])
+            .map((r) => String(r.id ?? r._id ?? ""))
+            .filter(Boolean);
+        
+        const key = KeyFromToken(s.token, decoded)
+        setPendingList(key, ids)
+
+        const lines = (data.features ?? []).slice(0, 10).map((r, i) => {
+            const id = ids[i];
+            const title = String(r.type ?? "report");
+            const status = String(r.status ?? "pending");
+            return `${i + 1}) ${title} (${status}) — ID: ${shortId(id)}`;
           }).join("\n");
+
+        console.log("Data from pending reports: ", data, data.features.length)
         return {
             isError: false,
             content:[
-                {type: "text", text: `✅ Found ${items.length} pending reports.\n${preview || "(no items)"}\n\n If you want to approve/reject any report reply with the id (preferred), or say: approve report #<number>.`}
+                {type: "text", text: `✅ Found ${data.features.length} pending reports.\n${lines || "(no items)"}\n\n If you want to approve/reject any report reply with the id (preferred), or say: approve report #<number>.`}
             ]
         }
     } catch (error) {
@@ -649,33 +711,77 @@ server.tool("pending_reports", "Admin-only: fetch the moderation queue (pending 
     }
 })
 
-server.tool("approve_report", "Approve a pending report by ID (requires a mod JWT set via set-user-token). If the user does not provide an id then first call the pending_reports tool to show the list of pending reports. And then let him choose from the list.", 
-    z.object({id: z.string()}),
-    async({id}, ctx) => {
+server.tool("approve_report", `Approve a pending report. Args: {id?: string, index?: number}. Prefer "index". Do NOT pass truncated IDs.
+    Examples:
+     • "approve report #2" → { index: 2 }
+     • "approve the first report" → { index: 1 }
+     • "approve id 0123abcd..." → { id: "0123abcd..." }
+    `, 
+    ApproveArgs,
+    async({id, index}, ctx) => {
         try {
             const s = sess(ctx)
             console.log("s from approve_report: ", s)
+            
             if (!s.token) {
                 return { isError: true, content: [{ type: "text", text: "Not linked. Run /mcp connect again." }] };
             }
             const decoded = jwt.decode(s.token, process.env.JWT_SECRET)
+            const key = KeyFromToken(s.token, decoded)
+            const list = getPendingList(key) || []
+            console.log("list from the key: ", list)
+            let reportId = id?.trim()
+            if (id) {
+                const short = parseShortId(id)
+                if (short) {
+                    const matches = list.filter(el => 
+                        el.startsWith(short.pre) && el.endsWith(short.suf)
+                    )
+                    if (matches.length === 1){
+                        id = matches[0]
+                    }
+                    else if (matches.length === 0) {
+                        return {isError: true, content: [{ type: "text", text: `No pending report with id ${id}. Get your pending list of reports again.` }]}
+                    }
+                    else {
+                        return {isError: true, content: [{ type: "text", text: "Please give the report # or the id to be approved."}]}
+                    }
+                }
+            }
+
+            if (!id && index != null) {
+                id = idFromIndex(list, index)
+                if (!id) return { isError: true, content: [{ type: "text", text: `No pending report at #${index}. Run "pending reports" again.` }] };
+            }
+
+            if (!id) {
+                return { isError: true, content: [{ type: "text", text: `Missing report id/index.` }] };
+            }
+
+            // id = Number(id)
+
+            console.log("Report id: ", id, typeof id)
             const role = decoded.role
             s.role = role
             console.log("Role: ", role)
             if (s.role !== "admin"){
                 return {isError: true, content: [{ type: "text", text: `Admin access required to approve the pending report: ${id}` }]}
             }
-            const {data} = await axios.post(`${process.env.API_BASE_URL}/api/reports/${id}/approve`, null, {
+            console.log("POST approve: ", `${process.env.API_BASE_URL}/api/reports/${encodeURIComponent(id)}/approve`)
+
+            const {data} = await axios.post(`${process.env.API_BASE_URL}/api/reports/${encodeURIComponent(id)}/approve`, undefined, {
                 headers: {
-                    'Content-Type': 'application/json',
                     'Authorization': `Bearer ${s.token}`
                 }
             })
+            console.log("Data from approve report endpoint: ", data)
+            removeFromList(key, id);
 
             return {
                 isError: false,
                 content:[
-                    {type: 'text', text: `✅ Approved report \`${id}\`.`}
+                    {type: 'text', text: `✅ Approved report ${index ? `#${index}` : `ID ${shortId(id)}`}.`
+                }
                 ]
             }
 
@@ -691,7 +797,7 @@ server.tool("approve_report", "Approve a pending report by ID (requires a mod JW
                 : `Approve failed: ${error?.message || "unknown error"}`;
             return {
                 content: [
-                    {type: 'text', text: `Failed to approve report ${id}`}
+                    {type: 'text', text: `Failed to approve report ${shortId(id)}`}
                 ]
             }
         }
@@ -714,8 +820,11 @@ server.tool("approve_report", "Approve a pending report by ID (requires a mod JW
 const PORT = Number(process.env.MCP_PORT || 3001);
 
 app.listen(PORT, () => {
-    console.log(`MCP server listening on http://localhost:${PORT}/mcp`);
+    console.log(`MCP server running on port ${PORT}`);
 });
+
+app.get("/mcp/health", (_req, res) => res.send("OK"));
+
 
 
 // async function main() {
