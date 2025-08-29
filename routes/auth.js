@@ -2,6 +2,7 @@ import { Router } from "express";
 import { User } from "../schema.js";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
+import { authRequired } from "../middlewares.js";
 
 console.log("auth.js router loaded");
 
@@ -49,9 +50,9 @@ router.post("/login", async (req, res) => {
         if (!ok) return res.status(401).json({ message: "Invalid password" });
         
         const token = jwt.sign(
-            {userId: user._id, role: user.role},
+            {userId: user._id, role: user.role, scope: "login"},
             process.env.JWT_SECRET,
-            {expiresIn: '1h'}
+            {expiresIn: '3h'}
         )
         return res.json({
             message: "Logged in",
@@ -73,9 +74,35 @@ router.post("/verify",async(req, res) => {
     }
     try {
         const decoded = await jwt.verify(token, process.env.JWT_SECRET)
+        console.log(decoded)
         res.status(200).json({ message: 'Token is valid', userId: decoded.userId, role: decoded.role });
     } catch (error) {
         res.status(401).json({ message: 'Invalid or expired token', error: err.message });
+    }
+})
+
+router.post("/mcp/token", authRequired, async(req, res) => {
+    const {phoneNumber} = req.body
+    if (!phoneNumber) {
+        return res.status(400).json({ message: "Phone Number is required" })
+    }
+    const phone_digits = phoneNumber.replace(/\D/g, "");  
+    if (!/^\d{10,15}$/.test(phone_digits)) {
+        return res.status(400).json({ message: "Phone number must be digits with country code (10–15 digits)" });
+    }
+    const role = req.user.role
+    try {
+        const payload = {
+            sub: phoneNumber,
+            role,
+            scope: "mcp"
+        }
+        const mcpToken = await jwt.sign(payload, process.env.JWT_SECRET, {expiresIn: '3h', algorithm:"HS256"})
+        const paste = `/mcp connect https://safe-zone/mcp ${mcpToken}`
+
+        return res.json({ message: "OK", paste })
+    } catch (error) {
+        return res.status(500).json({ message: "Server error", error: error.message });
     }
 })
 
