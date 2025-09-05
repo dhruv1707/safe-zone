@@ -753,7 +753,8 @@ server.tool(
   "post_reports",
   "Post a report with type, status and location being required, but attrs and note being optional. " +
     "If the required args are not provided prompt the user to give those arguments - namely type, status and location. " +
-    "If the location is not provided use the last saved location and if that's not there too, prompt the user to send his location.",
+    "If the location is not provided use the last saved location and if that's not there too, prompt the user to send his location." +
+    "Once the user passes a location always put it in the form of what's expected in the schema aka 'coords' object.",
   PostReportsSchema,
   async ({ type, status, attrs, note, coords }, ctx) => {
     try {
